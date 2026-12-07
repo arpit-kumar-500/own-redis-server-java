@@ -2,10 +2,10 @@
 import java.io.IOException;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 
 public class Main {
   public static void main(String[] args) {
-    // You can use print statements as follows for debugging.
     System.out.println("Logs from your program will appear here!");
 
     ServerSocket serverSocket = null;
@@ -14,12 +14,15 @@ public class Main {
 
     try {
       serverSocket = new ServerSocket(port);
-
-      // Allow the server to reuse the address.
       serverSocket.setReuseAddress(true);
 
-      // Wait for connection from client.
+      // Wait for a client connection
       clientSocket = serverSocket.accept();
+
+      // Send PONG response to the client
+      clientSocket.getOutputStream().write(
+          "+PONG\r\n".getBytes(StandardCharsets.UTF_8)
+      );
 
     } catch (IOException e) {
       System.out.println("IOException: " + e.getMessage());
@@ -28,6 +31,9 @@ public class Main {
       try {
         if (clientSocket != null) {
           clientSocket.close();
+        }
+        if (serverSocket != null) {
+          serverSocket.close();
         }
       } catch (IOException e) {
         System.out.println("IOException: " + e.getMessage());
