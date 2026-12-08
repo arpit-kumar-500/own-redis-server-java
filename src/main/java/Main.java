@@ -9,8 +9,14 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 public class Main {
+
+    // Shared storage accessible by all client threads
+    private static final Map<String, String> database =
+        new ConcurrentHashMap<>();
 
     public static void main(String[] args) {
         int port = 6379;
@@ -34,12 +40,12 @@ public class Main {
     }
 
     private static void handleClient(Socket clientSocket) {
+
         try (Socket socket = clientSocket) {
 
             InputStream input = socket.getInputStream();
             OutputStream output = socket.getOutputStream();
 
-            // Keep processing commands until disconnection
             while (true) {
 
                 List<String> command = readRespArray(input);
@@ -55,28 +61,40 @@ public class Main {
                 String commandName = command.get(0);
 
                 if (commandName.equalsIgnoreCase("PING")) {
-                    output.write(
-                        "+PONG\r\n".getBytes(StandardCharsets.UTF_8)
-                    );
+
+                    writeResponse(output, "+PONG\r\n");
 
                 } else if (commandName.equalsIgnoreCase("ECHO")
                         && command.size() == 2) {
 
-                    String message = command.get(1);
-                    byte[] messageBytes =
-                        message.getBytes(StandardCharsets.UTF_8);
+                    writeBulkString(output, command.get(1));
 
-                    String header = "$" + messageBytes.length + "\r\n";
+                } else if (commandName.equalsIgnoreCase("SET")
+                        && command.size() == 3) {
 
-                    output.write(header.getBytes(StandardCharsets.UTF_8));
-                    output.write(messageBytes);
-                    output.write("\r\n".getBytes(StandardCharsets.UTF_8));
+                    String key = command.get(1);
+                    String value = command.get(2);
+
+                    database.put(key, value);
+
+                    writeResponse(output, "+OK\r\n");
+
+                } else if (commandName.equalsIgnoreCase("GET")
+                        && command.size() == 2) {
+
+                    String key = command.get(1);
+                    String value = database.get(key);
+
+                    if (value == null) {
+                        writeResponse(output, "$-1\r\n");
+                    } else {
+                        writeBulkString(output, value);
+                    }
 
                 } else {
-                    output.write(
-                        "-ERR unknown or invalid command\r\n"
-                            .getBytes(StandardCharsets.UTF_8)
-                    );
+
+                    writeResponse(output,
+                        "-ERR unknown or invalid command\r\n");
                 }
 
                 output.flush();
@@ -87,8 +105,29 @@ public class Main {
         }
     }
 
-    // Reads a RESP line ending in CRLF
+    // Send a RESP response
+    private static void writeResponse(
+            OutputStream output, String response) throws IOException {
+
+        output.write(response.getBytes(StandardCharsets.UTF_8));
+    }
+
+    // Encode and send a RESP bulk string
+    private static void writeBulkString(
+            OutputStream output, String value) throws IOException {
+
+        byte[] data = value.getBytes(StandardCharsets.UTF_8);
+
+        String header = "$" + data.length + "\r\n";
+
+        output.write(header.getBytes(StandardCharsets.UTF_8));
+        output.write(data);
+        output.write("\r\n".getBytes(StandardCharsets.UTF_8));
+    }
+
+    // Read a RESP line ending in CRLF
     private static byte[] readLine(InputStream input) throws IOException {
+
         ByteArrayOutputStream buffer = new ByteArrayOutputStream();
 
         while (true) {
@@ -98,6 +137,7 @@ public class Main {
                 if (buffer.size() == 0) {
                     return null;
                 }
+
                 throw new EOFException("Incomplete RESP line");
             }
 
@@ -121,7 +161,7 @@ public class Main {
         }
     }
 
-    // Reads exactly the requested number of bytes
+    // Read an exact number of bytes
     private static byte[] readExact(
             InputStream input, int length) throws IOException {
 
@@ -129,7 +169,9 @@ public class Main {
         int offset = 0;
 
         while (offset < length) {
-            int count = input.read(data, offset, length - offset);
+
+            int count = input.read(
+                data, offset, length - offset);
 
             if (count == -1) {
                 throw new EOFException("Incomplete RESP bulk string");
@@ -141,7 +183,7 @@ public class Main {
         return data;
     }
 
-    // Reads a RESP array containing bulk strings
+    // Parse a RESP array containing bulk strings
     private static List<String> readRespArray(
             InputStream input) throws IOException {
 
