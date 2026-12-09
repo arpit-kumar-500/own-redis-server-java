@@ -104,6 +104,20 @@ public class Main {
 
                     writeResponse(output, ":" + length + "\r\n");
 
+                } else if (commandName.equalsIgnoreCase("LLEN")
+                        && command.size() == 2) {
+                    String key = command.get(1);
+                    List<String> list = lists.get(key);
+                    int length = 0;
+
+                    if (list != null) {
+                        synchronized (list) {
+                            length = list.size();
+                        }
+                    }
+
+                    writeResponse(output, ":" + length + "\r\n");
+
                 } else if (commandName.equalsIgnoreCase("LRANGE")
                         && command.size() == 4) {
                     String key = command.get(1);
