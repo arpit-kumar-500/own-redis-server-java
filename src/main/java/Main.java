@@ -119,23 +119,42 @@ public class Main {
                     writeResponse(output, ":" + length + "\r\n");
 
                 } else if (commandName.equalsIgnoreCase("LPOP")
-                        && command.size() == 2) {
+                        && (command.size() == 2 || command.size() == 3)) {
                     String key = command.get(1);
                     List<String> list = lists.get(key);
-                    String value = null;
 
-                    if (list != null) {
-                        synchronized (list) {
-                            if (!list.isEmpty()) {
-                                value = list.remove(0);
+                    if (command.size() == 2) {
+                        String value = null;
+
+                        if (list != null) {
+                            synchronized (list) {
+                                if (!list.isEmpty()) {
+                                    value = list.remove(0);
+                                }
                             }
                         }
-                    }
 
-                    if (value == null) {
-                        writeResponse(output, "$-1\r\n");
+                        if (value == null) {
+                            writeResponse(output, "$-1\r\n");
+                        } else {
+                            writeBulkString(output, value);
+                        }
                     } else {
-                        writeBulkString(output, value);
+                        int count = Integer.parseInt(command.get(2));
+                        List<String> removed = new ArrayList<>();
+
+                        if (list != null) {
+                            synchronized (list) {
+                                int elementsToRemove =
+                                    Math.min(Math.max(count, 0), list.size());
+
+                                for (int i = 0; i < elementsToRemove; i++) {
+                                    removed.add(list.remove(0));
+                                }
+                            }
+                        }
+
+                        writeArrayOfBulkStrings(output, removed);
                     }
 
                 } else if (commandName.equalsIgnoreCase("LRANGE")
