@@ -21,6 +21,9 @@ public class Main {
     private static final Map<String, ListState> lists =
         new ConcurrentHashMap<>();
 
+    private static final Map<String, StreamState> streams =
+        new ConcurrentHashMap<>();
+
     private static class ValueEntry {
         private final String value;
         private final long expiresAtMillis;
@@ -34,6 +37,20 @@ public class Main {
     private static class ListState {
         private final List<String> values = new ArrayList<>();
         private final Deque<Object> waiters = new ArrayDeque<>();
+    }
+
+    private static class StreamState {
+        private final List<StreamEntry> entries = new ArrayList<>();
+    }
+
+    private static class StreamEntry {
+        private final String id;
+        private final List<String> fields;
+
+        private StreamEntry(String id, List<String> fields) {
+            this.id = id;
+            this.fields = fields;
+        }
     }
 
     public static void main(String[] args) {
@@ -288,6 +305,26 @@ public class Main {
 
                     writeArrayOfBulkStrings(output, result);
 
+                } else if (commandName.equalsIgnoreCase("XADD")
+                        && command.size() >= 5
+                        && (command.size() - 3) % 2 == 0) {
+                    String key = command.get(1);
+                    String id = command.get(2);
+                    List<String> fields = new ArrayList<>();
+
+                    for (int i = 3; i < command.size(); i++) {
+                        fields.add(command.get(i));
+                    }
+
+                    StreamState stream = streams.computeIfAbsent(
+                        key, ignored -> new StreamState());
+
+                    synchronized (stream) {
+                        stream.entries.add(new StreamEntry(id, fields));
+                    }
+
+                    writeBulkString(output, id);
+
                 } else if (commandName.equalsIgnoreCase("SET")
                         && (command.size() == 3 || command.size() == 5)) {
                     String key = command.get(1);
@@ -340,7 +377,9 @@ public class Main {
                             database.remove(key, entry);
                         }
 
-                        if (lists.containsKey(key)) {
+                        if (streams.containsKey(key)) {
+                            writeResponse(output, "+stream\r\n");
+                        } else if (lists.containsKey(key)) {
                             writeResponse(output, "+list\r\n");
                         } else {
                             writeResponse(output, "+none\r\n");
