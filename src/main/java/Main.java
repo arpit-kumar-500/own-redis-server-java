@@ -1,4 +1,3 @@
-
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -15,8 +14,18 @@ import java.util.concurrent.ConcurrentHashMap;
 public class Main {
 
     // Shared storage accessible by all client threads
-    private static final Map<String, String> database =
+    private static final Map<String, ValueEntry> database =
         new ConcurrentHashMap<>();
+
+    private static class ValueEntry {
+        private final String value;
+        private final long expiresAtMillis;
+
+        private ValueEntry(String value, long expiresAtMillis) {
+            this.value = value;
+            this.expiresAtMillis = expiresAtMillis;
+        }
+    }
 
     public static void main(String[] args) {
         int port = 6379;
@@ -70,12 +79,24 @@ public class Main {
                     writeBulkString(output, command.get(1));
 
                 } else if (commandName.equalsIgnoreCase("SET")
-                        && command.size() == 3) {
+                        && (command.size() == 3 || command.size() == 5)) {
 
                     String key = command.get(1);
                     String value = command.get(2);
+                    long expiresAtMillis = Long.MAX_VALUE;
 
-                    database.put(key, value);
+                    if (command.size() == 5
+                            && command.get(3).equalsIgnoreCase("PX")) {
+                        long expiryMillis = Long.parseLong(command.get(4));
+                        expiresAtMillis = System.currentTimeMillis() + expiryMillis;
+                    } else if (command.size() == 5) {
+                        writeResponse(output,
+                            "-ERR unsupported SET option\r\n");
+                        output.flush();
+                        continue;
+                    }
+
+                    database.put(key, new ValueEntry(value, expiresAtMillis));
 
                     writeResponse(output, "+OK\r\n");
 
@@ -83,12 +104,16 @@ public class Main {
                         && command.size() == 2) {
 
                     String key = command.get(1);
-                    String value = database.get(key);
+                    ValueEntry entry = database.get(key);
 
-                    if (value == null) {
+                    if (entry == null
+                            || entry.expiresAtMillis <= System.currentTimeMillis()) {
+                        if (entry != null) {
+                            database.remove(key, entry);
+                        }
                         writeResponse(output, "$-1\r\n");
                     } else {
-                        writeBulkString(output, value);
+                        writeBulkString(output, entry.value);
                     }
 
                 } else {
