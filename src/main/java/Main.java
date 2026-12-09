@@ -37,7 +37,8 @@ public class Main {
 
             while (true) {
                 Socket clientSocket = serverSocket.accept();
-                Thread clientThread = new Thread(() -> handleClient(clientSocket));
+                Thread clientThread =
+                    new Thread(() -> handleClient(clientSocket));
                 clientThread.start();
             }
 
