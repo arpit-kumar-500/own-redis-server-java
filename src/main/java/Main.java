@@ -88,6 +88,22 @@ public class Main {
 
                     writeResponse(output, ":" + length + "\r\n");
 
+                } else if (commandName.equalsIgnoreCase("LPUSH")
+                        && command.size() >= 3) {
+                    String key = command.get(1);
+                    List<String> list = lists.computeIfAbsent(
+                        key, ignored -> new ArrayList<>());
+
+                    int length;
+                    synchronized (list) {
+                        for (int i = 2; i < command.size(); i++) {
+                            list.add(0, command.get(i));
+                        }
+                        length = list.size();
+                    }
+
+                    writeResponse(output, ":" + length + "\r\n");
+
                 } else if (commandName.equalsIgnoreCase("LRANGE")
                         && command.size() == 4) {
                     String key = command.get(1);
