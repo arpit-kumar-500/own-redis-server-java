@@ -118,6 +118,26 @@ public class Main {
 
                     writeResponse(output, ":" + length + "\r\n");
 
+                } else if (commandName.equalsIgnoreCase("LPOP")
+                        && command.size() == 2) {
+                    String key = command.get(1);
+                    List<String> list = lists.get(key);
+                    String value = null;
+
+                    if (list != null) {
+                        synchronized (list) {
+                            if (!list.isEmpty()) {
+                                value = list.remove(0);
+                            }
+                        }
+                    }
+
+                    if (value == null) {
+                        writeResponse(output, "$-1\r\n");
+                    } else {
+                        writeBulkString(output, value);
+                    }
+
                 } else if (commandName.equalsIgnoreCase("LRANGE")
                         && command.size() == 4) {
                     String key = command.get(1);
