@@ -6,7 +6,9 @@ import java.io.EOFException;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -16,7 +18,7 @@ public class Main {
     private static final Map<String, ValueEntry> database =
         new ConcurrentHashMap<>();
 
-    private static final Map<String, List<String>> lists =
+    private static final Map<String, ListState> lists =
         new ConcurrentHashMap<>();
 
     private static class ValueEntry {
@@ -27,6 +29,11 @@ public class Main {
             this.value = value;
             this.expiresAtMillis = expiresAtMillis;
         }
+    }
+
+    private static class ListState {
+        private final List<String> values = new ArrayList<>();
+        private final Deque<Object> waiters = new ArrayDeque<>();
     }
 
     public static void main(String[] args) {
@@ -75,15 +82,16 @@ public class Main {
                 } else if (commandName.equalsIgnoreCase("RPUSH")
                         && command.size() >= 3) {
                     String key = command.get(1);
-                    List<String> list = lists.computeIfAbsent(
-                        key, ignored -> new ArrayList<>());
+                    ListState list = lists.computeIfAbsent(
+                        key, ignored -> new ListState());
 
                     int length;
                     synchronized (list) {
                         for (int i = 2; i < command.size(); i++) {
-                            list.add(command.get(i));
+                            list.values.add(command.get(i));
                         }
-                        length = list.size();
+                        length = list.values.size();
+                        list.notifyAll();
                     }
 
                     writeResponse(output, ":" + length + "\r\n");
@@ -91,45 +99,82 @@ public class Main {
                 } else if (commandName.equalsIgnoreCase("LPUSH")
                         && command.size() >= 3) {
                     String key = command.get(1);
-                    List<String> list = lists.computeIfAbsent(
-                        key, ignored -> new ArrayList<>());
+                    ListState list = lists.computeIfAbsent(
+                        key, ignored -> new ListState());
 
                     int length;
                     synchronized (list) {
                         for (int i = 2; i < command.size(); i++) {
-                            list.add(0, command.get(i));
+                            list.values.add(0, command.get(i));
                         }
-                        length = list.size();
+                        length = list.values.size();
+                        list.notifyAll();
                     }
 
                     writeResponse(output, ":" + length + "\r\n");
 
                 } else if (commandName.equalsIgnoreCase("LLEN")
                         && command.size() == 2) {
-                    String key = command.get(1);
-                    List<String> list = lists.get(key);
+                    ListState list = lists.get(command.get(1));
                     int length = 0;
 
                     if (list != null) {
                         synchronized (list) {
-                            length = list.size();
+                            length = list.values.size();
                         }
                     }
 
                     writeResponse(output, ":" + length + "\r\n");
 
+                } else if (commandName.equalsIgnoreCase("BLPOP")
+                        && command.size() == 3) {
+                    String key = command.get(1);
+                    ListState list = lists.computeIfAbsent(
+                        key, ignored -> new ListState());
+                    Object waiter = new Object();
+                    String value;
+
+                    synchronized (list) {
+                        list.waiters.addLast(waiter);
+
+                        while (true) {
+                            if (list.waiters.peekFirst() == waiter
+                                    && !list.values.isEmpty()) {
+                                list.waiters.removeFirst();
+                                value = list.values.remove(0);
+                                list.notifyAll();
+                                break;
+                            }
+
+                            try {
+                                list.wait();
+                            } catch (InterruptedException e) {
+                                list.waiters.remove(waiter);
+                                list.notifyAll();
+                                Thread.currentThread().interrupt();
+                                writeResponse(output, "*-1\r\n");
+                                output.flush();
+                                return;
+                            }
+                        }
+                    }
+
+                    writeArrayOfBulkStrings(
+                        output, List.of(key, value));
+
                 } else if (commandName.equalsIgnoreCase("LPOP")
                         && (command.size() == 2 || command.size() == 3)) {
                     String key = command.get(1);
-                    List<String> list = lists.get(key);
+                    ListState list = lists.get(key);
 
                     if (command.size() == 2) {
                         String value = null;
 
                         if (list != null) {
                             synchronized (list) {
-                                if (!list.isEmpty()) {
-                                    value = list.remove(0);
+                                if (!list.values.isEmpty()) {
+                                    value = list.values.remove(0);
+                                    list.notifyAll();
                                 }
                             }
                         }
@@ -146,11 +191,14 @@ public class Main {
                         if (list != null) {
                             synchronized (list) {
                                 int elementsToRemove =
-                                    Math.min(Math.max(count, 0), list.size());
+                                    Math.min(
+                                        Math.max(count, 0),
+                                        list.values.size());
 
                                 for (int i = 0; i < elementsToRemove; i++) {
-                                    removed.add(list.remove(0));
+                                    removed.add(list.values.remove(0));
                                 }
+                                list.notifyAll();
                             }
                         }
 
@@ -162,12 +210,12 @@ public class Main {
                     String key = command.get(1);
                     int start = Integer.parseInt(command.get(2));
                     int stop = Integer.parseInt(command.get(3));
-                    List<String> list = lists.get(key);
+                    ListState list = lists.get(key);
                     List<String> result = new ArrayList<>();
 
                     if (list != null) {
                         synchronized (list) {
-                            int length = list.size();
+                            int length = list.values.size();
 
                             int normalizedStart = start < 0
                                 ? Math.max(length + start, 0)
@@ -183,7 +231,7 @@ public class Main {
                                     normalizedStop, length - 1);
 
                                 for (int i = normalizedStart; i <= end; i++) {
-                                    result.add(list.get(i));
+                                    result.add(list.values.get(i));
                                 }
                             }
                         }
