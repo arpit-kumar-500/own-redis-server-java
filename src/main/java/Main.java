@@ -98,10 +98,22 @@ public class Main {
 
                     if (list != null) {
                         synchronized (list) {
-                            if (start <= stop && start < list.size()) {
-                                int end = Math.min(stop, list.size() - 1);
+                            int length = list.size();
 
-                                for (int i = start; i <= end; i++) {
+                            int normalizedStart = start < 0
+                                ? Math.max(length + start, 0)
+                                : start;
+
+                            int normalizedStop = stop < 0
+                                ? Math.max(length + stop, 0)
+                                : stop;
+
+                            if (normalizedStart <= normalizedStop
+                                    && normalizedStart < length) {
+                                int end = Math.min(
+                                    normalizedStop, length - 1);
+
+                                for (int i = normalizedStart; i <= end; i++) {
                                     result.add(list.get(i));
                                 }
                             }
