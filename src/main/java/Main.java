@@ -129,10 +129,27 @@ public class Main {
                 } else if (commandName.equalsIgnoreCase("BLPOP")
                         && command.size() == 3) {
                     String key = command.get(1);
+                    double timeoutSeconds =
+                        Double.parseDouble(command.get(2));
+
+                    if (timeoutSeconds < 0) {
+                        writeResponse(output,
+                            "-ERR timeout is negative\r\n");
+                        output.flush();
+                        continue;
+                    }
+
+                    boolean waitForever = timeoutSeconds == 0;
+                    long timeoutNanos =
+                        (long) (timeoutSeconds * 1_000_000_000L);
+                    long deadline = System.nanoTime() + timeoutNanos;
+
                     ListState list = lists.computeIfAbsent(
                         key, ignored -> new ListState());
                     Object waiter = new Object();
-                    String value;
+                    String value = null;
+                    boolean popped = false;
+                    boolean timedOut = false;
 
                     synchronized (list) {
                         list.waiters.addLast(waiter);
@@ -142,25 +159,57 @@ public class Main {
                                     && !list.values.isEmpty()) {
                                 list.waiters.removeFirst();
                                 value = list.values.remove(0);
+                                popped = true;
                                 list.notifyAll();
                                 break;
                             }
 
-                            try {
-                                list.wait();
-                            } catch (InterruptedException e) {
-                                list.waiters.remove(waiter);
-                                list.notifyAll();
-                                Thread.currentThread().interrupt();
-                                writeResponse(output, "*-1\r\n");
-                                output.flush();
-                                return;
+                            if (!waitForever) {
+                                long remainingNanos =
+                                    deadline - System.nanoTime();
+
+                                if (remainingNanos <= 0) {
+                                    list.waiters.remove(waiter);
+                                    list.notifyAll();
+                                    timedOut = true;
+                                    break;
+                                }
+
+                                long remainingMillis =
+                                    remainingNanos / 1_000_000;
+                                int extraNanos =
+                                    (int) (remainingNanos % 1_000_000);
+
+                                try {
+                                    list.wait(
+                                        remainingMillis, extraNanos);
+                                } catch (InterruptedException e) {
+                                    list.waiters.remove(waiter);
+                                    list.notifyAll();
+                                    Thread.currentThread().interrupt();
+                                    timedOut = true;
+                                    break;
+                                }
+                            } else {
+                                try {
+                                    list.wait();
+                                } catch (InterruptedException e) {
+                                    list.waiters.remove(waiter);
+                                    list.notifyAll();
+                                    Thread.currentThread().interrupt();
+                                    timedOut = true;
+                                    break;
+                                }
                             }
                         }
                     }
 
-                    writeArrayOfBulkStrings(
-                        output, List.of(key, value));
+                    if (popped) {
+                        writeArrayOfBulkStrings(
+                            output, List.of(key, value));
+                    } else if (timedOut) {
+                        writeResponse(output, "*-1\r\n");
+                    }
 
                 } else if (commandName.equalsIgnoreCase("LPOP")
                         && (command.size() == 2 || command.size() == 3)) {
