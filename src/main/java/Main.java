@@ -13,7 +13,6 @@ import java.util.concurrent.ConcurrentHashMap;
 
 public class Main {
 
-    // Shared storage accessible by all client threads
     private static final Map<String, ValueEntry> database =
         new ConcurrentHashMap<>();
 
@@ -38,11 +37,7 @@ public class Main {
 
             while (true) {
                 Socket clientSocket = serverSocket.accept();
-
-                Thread clientThread = new Thread(() -> {
-                    handleClient(clientSocket);
-                });
-
+                Thread clientThread = new Thread(() -> handleClient(clientSocket));
                 clientThread.start();
             }
 
@@ -52,14 +47,11 @@ public class Main {
     }
 
     private static void handleClient(Socket clientSocket) {
-
         try (Socket socket = clientSocket) {
-
             InputStream input = socket.getInputStream();
             OutputStream output = socket.getOutputStream();
 
             while (true) {
-
                 List<String> command = readRespArray(input);
 
                 if (command == null) {
@@ -73,17 +65,14 @@ public class Main {
                 String commandName = command.get(0);
 
                 if (commandName.equalsIgnoreCase("PING")) {
-
                     writeResponse(output, "+PONG\r\n");
 
                 } else if (commandName.equalsIgnoreCase("ECHO")
                         && command.size() == 2) {
-
                     writeBulkString(output, command.get(1));
 
                 } else if (commandName.equalsIgnoreCase("RPUSH")
                         && command.size() == 3) {
-
                     String key = command.get(1);
                     String value = command.get(2);
 
@@ -100,7 +89,6 @@ public class Main {
 
                 } else if (commandName.equalsIgnoreCase("SET")
                         && (command.size() == 3 || command.size() == 5)) {
-
                     String key = command.get(1);
                     String value = command.get(2);
                     long expiresAtMillis = Long.MAX_VALUE;
@@ -119,12 +107,10 @@ public class Main {
 
                     database.put(
                         key, new ValueEntry(value, expiresAtMillis));
-
                     writeResponse(output, "+OK\r\n");
 
                 } else if (commandName.equalsIgnoreCase("GET")
                         && command.size() == 2) {
-
                     String key = command.get(1);
                     ValueEntry entry = database.get(key);
 
@@ -140,7 +126,6 @@ public class Main {
                     }
 
                 } else {
-
                     writeResponse(output,
                         "-ERR unknown or invalid command\r\n");
                 }
@@ -153,19 +138,14 @@ public class Main {
         }
     }
 
-    // Send a RESP response
     private static void writeResponse(
             OutputStream output, String response) throws IOException {
-
         output.write(response.getBytes(StandardCharsets.UTF_8));
     }
 
-    // Encode and send a RESP bulk string
     private static void writeBulkString(
             OutputStream output, String value) throws IOException {
-
         byte[] data = value.getBytes(StandardCharsets.UTF_8);
-
         String header = "$" + data.length + "\r\n";
 
         output.write(header.getBytes(StandardCharsets.UTF_8));
@@ -173,9 +153,7 @@ public class Main {
         output.write("\r\n".getBytes(StandardCharsets.UTF_8));
     }
 
-    // Read a RESP line ending in CRLF
     private static byte[] readLine(InputStream input) throws IOException {
-
         ByteArrayOutputStream buffer = new ByteArrayOutputStream();
 
         while (true) {
@@ -185,7 +163,6 @@ public class Main {
                 if (buffer.size() == 0) {
                     return null;
                 }
-
                 throw new EOFException("Incomplete RESP line");
             }
 
@@ -195,31 +172,25 @@ public class Main {
                 if (next == '\n') {
                     return buffer.toByteArray();
                 }
-
                 if (next == -1) {
                     throw new EOFException("Incomplete RESP line");
                 }
 
                 buffer.write(current);
                 buffer.write(next);
-
             } else {
                 buffer.write(current);
             }
         }
     }
 
-    // Read an exact number of bytes
     private static byte[] readExact(
             InputStream input, int length) throws IOException {
-
         byte[] data = new byte[length];
         int offset = 0;
 
         while (offset < length) {
-
-            int count = input.read(
-                data, offset, length - offset);
+            int count = input.read(data, offset, length - offset);
 
             if (count == -1) {
                 throw new EOFException("Incomplete RESP bulk string");
@@ -231,10 +202,8 @@ public class Main {
         return data;
     }
 
-    // Parse a RESP array containing bulk strings
     private static List<String> readRespArray(
             InputStream input) throws IOException {
-
         byte[] firstLine = readLine(input);
 
         if (firstLine == null) {
@@ -249,11 +218,9 @@ public class Main {
         }
 
         int count = Integer.parseInt(arrayHeader.substring(1));
-
         List<String> elements = new ArrayList<>();
 
         for (int i = 0; i < count; i++) {
-
             byte[] bulkHeader = readLine(input);
 
             if (bulkHeader == null) {
@@ -274,7 +241,6 @@ public class Main {
             }
 
             byte[] content = readExact(input, length);
-
             int cr = input.read();
             int lf = input.read();
 
@@ -282,9 +248,7 @@ public class Main {
                 throw new IOException("Invalid bulk string terminator");
             }
 
-            elements.add(
-                new String(content, StandardCharsets.UTF_8)
-            );
+            elements.add(new String(content, StandardCharsets.UTF_8));
         }
 
         return elements;
