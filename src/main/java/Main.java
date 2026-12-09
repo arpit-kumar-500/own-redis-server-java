@@ -326,6 +326,27 @@ public class Main {
                         writeBulkString(output, entry.value);
                     }
 
+                } else if (commandName.equalsIgnoreCase("TYPE")
+                        && command.size() == 2) {
+                    String key = command.get(1);
+                    ValueEntry entry = database.get(key);
+
+                    if (entry != null
+                            && entry.expiresAtMillis
+                                > System.currentTimeMillis()) {
+                        writeResponse(output, "+string\r\n");
+                    } else {
+                        if (entry != null) {
+                            database.remove(key, entry);
+                        }
+
+                        if (lists.containsKey(key)) {
+                            writeResponse(output, "+list\r\n");
+                        } else {
+                            writeResponse(output, "+none\r\n");
+                        }
+                    }
+
                 } else {
                     writeResponse(output,
                         "-ERR unknown or invalid command\r\n");
