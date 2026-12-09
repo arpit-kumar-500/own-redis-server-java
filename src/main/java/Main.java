@@ -88,6 +88,28 @@ public class Main {
 
                     writeResponse(output, ":" + length + "\r\n");
 
+                } else if (commandName.equalsIgnoreCase("LRANGE")
+                        && command.size() == 4) {
+                    String key = command.get(1);
+                    int start = Integer.parseInt(command.get(2));
+                    int stop = Integer.parseInt(command.get(3));
+                    List<String> list = lists.get(key);
+                    List<String> result = new ArrayList<>();
+
+                    if (list != null) {
+                        synchronized (list) {
+                            if (start <= stop && start < list.size()) {
+                                int end = Math.min(stop, list.size() - 1);
+
+                                for (int i = start; i <= end; i++) {
+                                    result.add(list.get(i));
+                                }
+                            }
+                        }
+                    }
+
+                    writeArrayOfBulkStrings(output, result);
+
                 } else if (commandName.equalsIgnoreCase("SET")
                         && (command.size() == 3 || command.size() == 5)) {
                     String key = command.get(1);
@@ -152,6 +174,15 @@ public class Main {
         output.write(header.getBytes(StandardCharsets.UTF_8));
         output.write(data);
         output.write("\r\n".getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static void writeArrayOfBulkStrings(
+            OutputStream output, List<String> values) throws IOException {
+        writeResponse(output, "*" + values.size() + "\r\n");
+
+        for (String value : values) {
+            writeBulkString(output, value);
+        }
     }
 
     private static byte[] readLine(InputStream input) throws IOException {
