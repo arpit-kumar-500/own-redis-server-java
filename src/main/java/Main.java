@@ -73,16 +73,16 @@ public class Main {
                     writeBulkString(output, command.get(1));
 
                 } else if (commandName.equalsIgnoreCase("RPUSH")
-                        && command.size() == 3) {
+                        && command.size() >= 3) {
                     String key = command.get(1);
-                    String value = command.get(2);
-
                     List<String> list = lists.computeIfAbsent(
                         key, ignored -> new ArrayList<>());
 
                     int length;
                     synchronized (list) {
-                        list.add(value);
+                        for (int i = 2; i < command.size(); i++) {
+                            list.add(command.get(i));
+                        }
                         length = list.size();
                     }
 
