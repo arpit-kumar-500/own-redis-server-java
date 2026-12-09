@@ -3,6 +3,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.EOFException;
+import java.math.BigInteger;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
@@ -50,6 +51,28 @@ public class Main {
         private StreamEntry(String id, List<String> fields) {
             this.id = id;
             this.fields = fields;
+        }
+    }
+
+    private static class StreamId implements Comparable<StreamId> {
+        private final BigInteger millisecondsTime;
+        private final BigInteger sequenceNumber;
+
+        private StreamId(BigInteger millisecondsTime, BigInteger sequenceNumber) {
+            this.millisecondsTime = millisecondsTime;
+            this.sequenceNumber = sequenceNumber;
+        }
+
+        @Override
+        public int compareTo(StreamId other) {
+            int timeComparison =
+                millisecondsTime.compareTo(other.millisecondsTime);
+
+            if (timeComparison != 0) {
+                return timeComparison;
+            }
+
+            return sequenceNumber.compareTo(other.sequenceNumber);
         }
     }
 
@@ -310,20 +333,57 @@ public class Main {
                         && (command.size() - 3) % 2 == 0) {
                     String key = command.get(1);
                     String id = command.get(2);
-                    List<String> fields = new ArrayList<>();
+                    StreamId parsedId;
 
+                    try {
+                        parsedId = parseStreamId(id);
+                    } catch (IllegalArgumentException e) {
+                        writeResponse(output,
+                            "-ERR Invalid stream ID specified as stream command argument\r\n");
+                        output.flush();
+                        continue;
+                    }
+
+                    if (parsedId.millisecondsTime.signum() == 0
+                            && parsedId.sequenceNumber.signum() == 0) {
+                        writeResponse(output,
+                            "-ERR The ID specified in XADD must be greater than 0-0\r\n");
+                        output.flush();
+                        continue;
+                    }
+
+                    List<String> fields = new ArrayList<>();
                     for (int i = 3; i < command.size(); i++) {
                         fields.add(command.get(i));
                     }
 
                     StreamState stream = streams.computeIfAbsent(
                         key, ignored -> new StreamState());
+                    boolean invalidId = false;
 
                     synchronized (stream) {
-                        stream.entries.add(new StreamEntry(id, fields));
+                        if (!stream.entries.isEmpty()) {
+                            StreamEntry lastEntry =
+                                stream.entries.get(stream.entries.size() - 1);
+                            StreamId lastId = parseStreamId(lastEntry.id);
+
+                            if (parsedId.compareTo(lastId) <= 0) {
+                                invalidId = true;
+                            }
+                        }
+
+                        if (!invalidId) {
+                            stream.entries.add(
+                                new StreamEntry(id, fields));
+                        }
                     }
 
-                    writeBulkString(output, id);
+                    if (invalidId) {
+                        writeResponse(output,
+                            "-ERR The ID specified in XADD is equal or smaller than the target stream top item\r\n");
+                    } else {
+                        writeBulkString(output, id);
+                    }
 
                 } else if (commandName.equalsIgnoreCase("SET")
                         && (command.size() == 3 || command.size() == 5)) {
@@ -397,6 +457,23 @@ public class Main {
         } catch (IOException e) {
             System.out.println("Client error: " + e.getMessage());
         }
+    }
+
+    private static StreamId parseStreamId(String id) {
+        String[] parts = id.split("-", -1);
+
+        if (parts.length != 2) {
+            throw new IllegalArgumentException("Invalid stream ID");
+        }
+
+        BigInteger millisecondsTime = new BigInteger(parts[0]);
+        BigInteger sequenceNumber = new BigInteger(parts[1]);
+
+        if (millisecondsTime.signum() < 0 || sequenceNumber.signum() < 0) {
+            throw new IllegalArgumentException("Invalid stream ID");
+        }
+
+        return new StreamId(millisecondsTime, sequenceNumber);
     }
 
     private static void writeResponse(
