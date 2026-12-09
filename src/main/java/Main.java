@@ -17,6 +17,9 @@ public class Main {
     private static final Map<String, ValueEntry> database =
         new ConcurrentHashMap<>();
 
+    private static final Map<String, List<String>> lists =
+        new ConcurrentHashMap<>();
+
     private static class ValueEntry {
         private final String value;
         private final long expiresAtMillis;
@@ -78,6 +81,23 @@ public class Main {
 
                     writeBulkString(output, command.get(1));
 
+                } else if (commandName.equalsIgnoreCase("RPUSH")
+                        && command.size() == 3) {
+
+                    String key = command.get(1);
+                    String value = command.get(2);
+
+                    List<String> list = lists.computeIfAbsent(
+                        key, ignored -> new ArrayList<>());
+
+                    int length;
+                    synchronized (list) {
+                        list.add(value);
+                        length = list.size();
+                    }
+
+                    writeResponse(output, ":" + length + "\r\n");
+
                 } else if (commandName.equalsIgnoreCase("SET")
                         && (command.size() == 3 || command.size() == 5)) {
 
@@ -88,7 +108,8 @@ public class Main {
                     if (command.size() == 5
                             && command.get(3).equalsIgnoreCase("PX")) {
                         long expiryMillis = Long.parseLong(command.get(4));
-                        expiresAtMillis = System.currentTimeMillis() + expiryMillis;
+                        expiresAtMillis =
+                            System.currentTimeMillis() + expiryMillis;
                     } else if (command.size() == 5) {
                         writeResponse(output,
                             "-ERR unsupported SET option\r\n");
@@ -96,7 +117,8 @@ public class Main {
                         continue;
                     }
 
-                    database.put(key, new ValueEntry(value, expiresAtMillis));
+                    database.put(
+                        key, new ValueEntry(value, expiresAtMillis));
 
                     writeResponse(output, "+OK\r\n");
 
@@ -107,7 +129,8 @@ public class Main {
                     ValueEntry entry = database.get(key);
 
                     if (entry == null
-                            || entry.expiresAtMillis <= System.currentTimeMillis()) {
+                            || entry.expiresAtMillis
+                                <= System.currentTimeMillis()) {
                         if (entry != null) {
                             database.remove(key, entry);
                         }
